@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>智能路侧哨兵 - 车祸检测 — 实时监测看板</title>
+    <!-- Leaflet 核心样式与脚本 -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { margin: 0; padding: 0; font-family: "Microsoft YaHei", sans-serif; }
+        #map { height: 100vh; width: 100%; }
+        .title {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 1000;
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            pointer-events: none;
+            font-size: 16px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+        }
+        .legend {
+            position: absolute;
+            bottom: 30px;
+            right: 20px;
+            z-index: 1000;
+            background: white;
+            padding: 8px 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+            font-size: 14px;
+            line-height: 1.4;
+            pointer-events: none;
+        }
+        .legend .red-dot {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            background: #ff4444;
+            border-radius: 50%;
+            margin-right: 6px;
+            box-shadow: 0 0 2px rgba(0,0,0,0.5);
+        }
+        /* === 左下: 实时统计面板 === */
+        .stats-panel {
+            position: absolute;
+            bottom: 30px;
+            left: 20px;
+            z-index: 1000;
+            background: white;
+            padding: 12px 18px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+            font-size: 14px;
+            line-height: 1.6;
+            min-width: 180px;
+            pointer-events: none;
+        }
+        .stats-panel h4 {
+            margin: 0 0 8px 0;
+            font-size: 13px;
+            color: #666;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 6px;
+        }
+        .stats-panel .row { display: flex; justify-content: space-between; margin: 4px 0; }
+        .stats-panel .num { font-weight: bold; }
+        .stats-panel .num.critical { color: #ff4444; }
+        .stats-panel .num.warning { color: #ffaa00; }
+        .stats-panel .num.total { color: #333; }
+        /* === 报警列表面板 === */
+        .alert-list-panel {
+            position: absolute;
+            top: 70px;
+            left: 20px;
+            z-index: 1000;
+            background: white;
+            padding: 12px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+            font-size: 13px;
+            min-width: 240px;
+            max-width: 280px;
+            max-height: 60vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+        .alert-list-panel h4 {
+            margin: 0 0 8px 0;
+            font-size: 13px;
+            color: #666;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 6px;
+        }
+        #alertList {
+            overflow-y: auto;
+            flex: 1;
+            max-height: 50vh;
+        }
+        .alert-item {
+            display: flex;
+            align-items: center;
+            padding: 8px 6px;
+            border-bottom: 1px solid #f0f0f0;
+            transition: background 0.15s;
+        }
+        .alert-item:hover { background: #f5f5f5; }
+        .alert-item .ai-level {
+            font-size: 12px;
+            font-weight: bold;
+            margin-right: 8px;
+            min-width: 40px;
+        }
+        .alert-item.critical .ai-level { color: #ff4444; }
+        .alert-item.warning .ai-level { color: #ffaa00; }
+        .alert-item .ai-info { flex: 1; }
+        .alert-item .ai-title { font-size: 12px; color: #333; }
+        .alert-item .ai-time { font-size: 10px; color: #999; margin-top: 2px; }
+        /* === 右上: 连接状态 === */
+        .status-bar {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 1000;
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 8px 16px;
+            border-radius: 8px;
+            font-size: 13px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+            pointer-events: none;
+            line-height: 1.5;
+            min-width: 120px;
+        }
+        .status-bar .row { display: flex; align-items: center; }
+        .status-bar .row + .row { margin-top: 2px; }
+        /* === 一键清除按钮 === */
+        .clear-btn {
+            position: absolute;
+            top: 110px;
+            right: 20px;
+            z-index: 1000;
+            background: #ff4444;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 8px;
+            font-size: 13px;
+            cursor: pointer;
+            box-shadow: 0 2px 10px rgba(255,68,68,0.4);
+            transition: all 0.2s;
+            font-family: inherit;
+        }
+        .clear-btn:hover {
+            background: #cc3333;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(255,68,68,0.5);
+        }
+        .clear-btn:active { transform: translateY(0); }
+
+        /* === 历史记录按钮 === */
+        .history-btn {
+            position: absolute;
+            top: 150px;
+            right: 20px;
+            z-index: 1000;
+            background: #2196F3;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 8px;
+            font-size: 13px;
+            cursor: pointer;
+            box-shadow: 0 2px 10px rgba(33,150,243,0.4);
+            transition: all 0.2s;
+            font-family: inherit;
+        }
+        .history-btn:hover { background: #1976D2; transform: translateY(-1px); }
+        .history-btn:active { transform: translateY(0); }
+
+        /* === 历史记录模态框 === */
+        .history-modal {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            background: rgba(0,0,0,0.6);
+            z-index: 9000;
+            display: none;
+            align-items: center;
+            justify-content: center;
+        }
+        .history-modal.active { display: flex; }
+        .history-modal-content {
+            background: white;
+            border-radius: 12px;
+            width: 90vw;
+            max-width: 900px;
+            max-height: 85vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 8px 40px rgba(0,0,0,0.3);
+        }
+        .history-modal-header {
+            padding: 16px 20px;
+            border-bottom: 1px solid #eee;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #f8f9fa;
+        }
+        .history-modal-header h3 { margin: 0; font-size: 16px; color: #333; }
+        .history-modal-close {
+            background: none;
+            border: none;
+            font-size: 22px;
+            cursor: pointer;
+            color: #999;
+            padding: 0 8px;
+        }
+        .history-modal-close:hover { color: #ff4444; }
+        .history-modal-body { flex: 1; overflow-y: auto; padding: 16px 20px; }
+        .history-modal-footer {
+            padding: 12px 20px;
+            border-top: 1px solid #eee;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #f8f9fa;
+        }
+
+        /* === 统计概览卡片 === */
+        .stat-cards { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+        .stat-card {
+            background: #f5f7fa;
+            border-radius: 8px;
+            padding: 10px 16px;
+            text-align: center;
+            min-width: 80px;
+        }
+        .stat-card .val { font-size: 20px; font-weight: bold; color: #333; }
+        .stat-card .lbl { font-size: 11px; color: #888; margin-top: 2px; }
+        .stat-card.critical .val { color: #ff4444; }
+        .stat-card.warning .val { color: #ffaa00; }
+        .stat-card.blue .val { color: #2196F3; }
+
+        /* === 筛选栏 === */
+        .filter-bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+        .filter-bar select, .filter-bar input {
+            padding: 6px 10px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 13px;
+            font-family: inherit;
+        }
+        .filter-bar button {
+            padding: 6px 14px;
+            background: #2196F3;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            font-family: inherit;
+        }
+        .filter-bar button:hover { background: #1976D2; }
+
+        /* === 历史记录表格 === */
+        .history-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .history-table th {
+            background: #f5f7fa;
+            padding: 10px 8px;
+            text-align: left;
+            color: #666;
+            font-weight: 600;
+            border-bottom: 2px solid #ddd;
+            position: sticky;
+            top: 0;
+        }
+        .history-table td {
+            padding: 10px 8px;
+            border-bottom: 1px solid #f0f0f0;
+            color: #333;
+        }
+        .history-table tr:hover td { background: #f9fbff; }
+        .history-table .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: bold;
+        }
+        .history-table .badge.critical { background: #ffe0e0; color: #ff4444; }
+        .history-table .badge.warning { background: #fff4e0; color: #ffaa00; }
+        .history-table .btn-photo {
+            background: #2196F3;
+            color: white;
+            border: none;
+            padding: 4px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            font-family: inherit;
+        }
+        .history-table .btn-photo:hover { background: #1976D2; }
+        .history-table .btn-photo:disabled { background: #ccc; cursor: not-allowed; }
+
+        /* === 分页 === */
+        .pagination { display: flex; gap: 6px; align-items: center; }
+        .pagination button {
+            padding: 4px 10px;
+            border: 1px solid #ddd;
+            background: white;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 13px;
+            font-family: inherit;
+        }
+        .pagination button:hover:not(:disabled) { background: #f0f0f0; }
+        .pagination button:disabled { color: #ccc; cursor: not-allowed; }
+        .pagination button.active { background: #2196F3; color: white; border-color: #2196F3; }
+        .pagination .info { font-size: 12px; color: #888; margin-left: 8px; }
+        .status-dot {
+            display: inline-block;
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+        .dot-green { background: #00ff88; box-shadow: 0 0 6px #00ff88; animation: pulse 2s infinite; }
+        .dot-red { background: #ff4444; }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+        /* === Toast 通知 === */
+        .toast {
+            position: fixed;
+            top: 70px;
+            right: 20px;
+            z-index: 2000;
+            background: white;
+            border-left: 4px solid #ff4444;
+            border-radius: 8px;
+            padding: 12px 18px;
+            min-width: 260px;
+            max-width: 320px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.25);
+            animation: slideIn 0.4s ease;
+        }
+        .toast.warning { border-left-color: #ffaa00; }
+        .toast .t-title { font-size: 14px; font-weight: bold; margin-bottom: 4px; color: #ff4444; }
+        .toast.warning .t-title { color: #ffaa00; }
+        .toast .t-body { font-size: 12px; color: #555; }
+        .toast .t-thumb { width: 100%; max-height: 100px; object-fit: cover; margin-top: 6px; border-radius: 4px; cursor: zoom-in; }
+        @keyframes slideIn { from{transform:translateX(400px);opacity:0} to{transform:translateX(0);opacity:1} }
+        /* === 照片加载动画 === */
+        .photo-loading {
+            display: inline-block;
+            width: 12px; height: 12px;
+            border: 2px solid #ddd;
+            border-top-color: #ff4444;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            vertical-align: middle;
+            margin-left: 6px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        /* === 弹窗照片样式 === */
+        .popup-photo {
+            width: 100%;
+            max-width: 250px;
+            border-radius: 6px;
+            margin-top: 8px;
+            cursor: zoom-in;
+            transition: transform 0.2s;
+            display: block;
+        }
+        .popup-photo:hover { transform: scale(1.02); }
+
+        /* === 图片查看器 (Lightbox) === */
+        .photo-viewer {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            background: rgba(0, 0, 0, 0.92);
+            z-index: 10000;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        .photo-viewer.active { display: flex; }
+        .photo-viewer img {
+            max-width: 90vw;
+            max-height: 80vh;
+            transform-origin: center center;
+            transition: transform 0.15s ease-out;
+            user-select: none;
+            -webkit-user-drag: none;
+            cursor: grab;
+            box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+        }
+        .photo-viewer img.dragging { cursor: grabbing; transition: none; }
+        .photo-viewer-toolbar {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 8px;
+            background: rgba(40, 40, 40, 0.85);
+            padding: 10px 16px;
+            border-radius: 30px;
+            backdrop-filter: blur(8px);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+        }
+        .pv-btn {
+            background: rgba(255, 255, 255, 0.1);
+            color: white;
+            border: none;
+            width: 40px; height: 40px;
+            border-radius: 50%;
+            font-size: 18px;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.15s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .pv-btn:hover { background: rgba(255, 255, 255, 0.25); transform: scale(1.08); }
+        .pv-btn:active { transform: scale(0.95); }
+        .pv-btn.pv-close { background: rgba(255, 68, 68, 0.7); }
+        .pv-btn.pv-close:hover { background: rgba(255, 68, 68, 1); }
+        .pv-zoom-label {
+            color: white;
+            font-size: 13px;
+            min-width: 50px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: monospace;
+        }
+        .pv-hint {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 12px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="title">
+        🚨 智能路侧哨兵 · 事故实时监测看板
+    </div>
+
+    <!-- 右上: 连接状态 + 清除按钮 -->
+    <div class="status-bar">
+        <div class="row"><span class="status-dot dot-red" id="wsDot"></span><span id="wsStatus">连接中...</span></div>
+        <div class="row"><span class="status-dot dot-red" id="devDot"></span><span id="devStatus">设备离线</span></div>
+    </div>
+    <button class="clear-btn" onclick="clearAllAccidents()" title="清除所有事故标记和列表">
+        🗑️ 一键清除
+    </button>
+    <button class="history-btn" onclick="openHistoryModal()" title="查看历史报警记录">
+        📜 历史记录
+    </button>
+
+    <div class="legend">
+        <div><span class="red-dot"></span> 实时事故报警点</div>
+        <div style="margin-top:5px; font-size:12px; color:#666;">点击标记查看详情</div>
+    </div>
+
+    <!-- 左下: 实时统计面板 -->
+    <div class="stats-panel">
+        <h4>📊 实时统计</h4>
+        <div class="row"><span>总报警</span><span class="num total" id="statTotal">0</span></div>
+        <div class="row"><span>一级 (严重)</span><span class="num critical" id="statCritical">0</span></div>
+        <div class="row"><span>二级 (一般)</span><span class="num warning" id="statWarning">0</span></div>
+    </div>
+
+    <!-- 左下: 报警列表 (可点击) -->
+    <div class="alert-list-panel">
+        <h4>📋 报警记录 <span style="font-size:11px; color:#999; font-weight:normal;">(点击查看)</span></h4>
+        <div id="alertList"></div>
+    </div>
+
+    <div id="map"></div>
+
+    <!-- 历史记录模态框 -->
+    <div class="history-modal" id="historyModal">
+        <div class="history-modal-content">
+            <div class="history-modal-header">
+                <h3>📜 历史报警记录</h3>
+                <button class="history-modal-close" onclick="closeHistoryModal()">&times;</button>
+            </div>
+            <div class="history-modal-body">
+                <!-- 统计概览 -->
+                <div class="stat-cards" id="historyStatCards">
+                    <div class="stat-card"><div class="val" id="ovTotal">-</div><div class="lbl">总报警</div></div>
+                    <div class="stat-card critical"><div class="val" id="ovCritical">-</div><div class="lbl">一级</div></div>
+                    <div class="stat-card warning"><div class="val" id="ovWarning">-</div><div class="lbl">二级</div></div>
+                    <div class="stat-card blue"><div class="val" id="ovPhotos">-</div><div class="lbl">照片数</div></div>
+                    <div class="stat-card blue"><div class="val" id="ovDevices">-</div><div class="lbl">设备数</div></div>
+                </div>
+                <!-- 筛选栏 -->
+                <div class="filter-bar">
+                    <select id="filterLevel">
+                        <option value="">全部等级</option>
+                        <option value="CRITICAL">一级 (严重)</option>
+                        <option value="WARNING">二级 (一般)</option>
+                    </select>
+                    <select id="filterDevice">
+                        <option value="">全部设备</option>
+                    </select>
+                    <input type="date" id="filterStart" title="开始日期">
+                    <input type="date" id="filterEnd" title="结束日期">
+                    <button onclick="loadHistory(1)">查询</button>
+                    <button onclick="resetFilters()" style="background:#999;">重置</button>
+                </div>
+                <!-- 记录表格 -->
+                <table class="history-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>时间</th>
+                            <th>等级</th>
+                            <th>类型</th>
+                            <th>置信度</th>
+                            <th>设备</th>
+                            <th>坐标</th>
+                            <th>照片</th>
+                        </tr>
+                    </thead>
+                    <tbody id="historyTableBody">
+                        <tr><td colspan="8" style="text-align:center;color:#999;padding:30px;">点击「查询」加载数据...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="history-modal-footer">
+                <div class="pagination" id="historyPagination"></div>
+                <span style="font-size:12px;color:#999;" id="historyInfo"></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 图片查看器 (Lightbox) -->
+    <div class="photo-viewer" id="photoViewer">
+        <div class="pv-hint">滚轮缩放 · 拖动移动 · ESC 关闭</div>
+        <img id="pvImage" src="" alt="事故照片放大查看" onmousedown="pvStartDrag(event)" ondblclick="pvReset()">
+        <div class="photo-viewer-toolbar">
+            <button class="pv-btn" title="缩小 (-)" onclick="pvZoom(-0.2)">➖</button>
+            <div class="pv-zoom-label" id="pvZoomLabel">100%</div>
+            <button class="pv-btn" title="放大 (+)" onclick="pvZoom(0.2)">➕</button>
+            <button class="pv-btn" title="重置 (双击图片)" onclick="pvReset()">⟳</button>
+            <button class="pv-btn" title="向左旋转" onclick="pvRotate(-90)">↺</button>
+            <button class="pv-btn" title="向右旋转" onclick="pvRotate(90)">↻</button>
+            <button class="pv-btn" title="在新窗口打开" onclick="pvOpenNew()">⤢</button>
+            <button class="pv-btn pv-close" title="关闭 (ESC)" onclick="closePhotoViewer()">✕</button>
+        </div>
+    </div>
+
+    <!-- socket.io -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+    <script>
+        // 初始化地图
+        var map = L.map('map').setView([39.9042, 116.4074], 12);
+
+        {% if esri_credits %}
+        // 仅供已核实服务使用权和数据来源的部署环境启用。
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+            attribution: '<a href="https://www.esri.com/">Powered by Esri</a> | ' +
+                '<a href="https://www.arcgis.com/home/item.html?id=3b93337983e9436f8db950e38a8629af">World Street Map</a> | ' +
+                {{ esri_credits | forceescape | string | tojson }},
+            maxZoom: 19,
+            minZoom: 3
+        }).addTo(map);
+
+        {% else %}
+        map.attributionControl.addAttribution('底图未启用 · 仅显示事件标记');
+        {% endif %}
+
+        // 存储 marker 关联: match_id -> marker
+        var markerMap = {};
+        var markers = [];
+        // 清除时间戳: WebSocket 重连时忽略此时间之前的历史推送
+        // 持久化到 localStorage, 刷新页面后仍能记住清除时点
+        var clearedAt = parseInt(localStorage.getItem("sentinel_cleared_at") || "0", 10);
+
+        // 标记图标 (红=一级, 黄=二级) - 增大点击区域到 32x32
+        function makeIcon(level) {
+            var color = level === "CRITICAL" ? "#ff4444" : "#ffaa00";
+            return L.divIcon({
+                className: 'custom-div-icon',
+                html: '<div style="width:32px; height:32px; display:flex; align-items:center; justify-content:center; cursor:pointer;">' +
+                      '<div style="background-color:' + color + '; width:16px; height:16px; border-radius:50%; box-shadow:0 0 0 2px white, 0 0 0 5px ' + color + '99;"></div>' +
+                      '</div>',
+                iconSize: [32, 32],
+                iconAnchor: [16, 16],
+                popupAnchor: [0, -16]
+            });
+        }
+
+        // WebSocket
+        var socket = io();
+        var wsDot = document.getElementById("wsDot");
+        var wsStatus = document.getElementById("wsStatus");
+
+        socket.on("connect", function() {
+            wsDot.className = "status-dot dot-green";
+            wsStatus.textContent = "实时连接";
+        });
+        socket.on("disconnect", function() {
+            wsDot.className = "status-dot dot-red";
+            wsStatus.textContent = "已断开";
+        });
+        socket.on("new_accident", function(data) {
+            addAccident(data);
+        });
+        socket.on("photo_ready", function(data) {
+            updateMarkerPhoto(data.match_id, data.photo);
+        });
+
+        // 一键清除所有事故 (前端+后端同步清除)
+        function clearAllAccidents() {
+            if (!confirm("确认清除所有事故标记和报警列表？")) return;
+            // 记录清除时间戳, 用于过滤 WebSocket 重连后的旧历史推送
+            clearedAt = Date.now();
+            localStorage.setItem("sentinel_cleared_at", String(clearedAt));
+            // 前端清除
+            map.closePopup();
+            for (var i = 0; i < markers.length; i++) {
+                map.removeLayer(markers[i]);
+            }
+            markers = [];
+            markerMap = {};
+            var list = document.getElementById("alertList");
+            if (list) list.innerHTML = "";
+            document.getElementById("statTotal").textContent = "0";
+            document.getElementById("statCritical").textContent = "0";
+            document.getElementById("statWarning").textContent = "0";
+            var toasts = document.getElementsByClassName("toast");
+            while (toasts.length > 0) toasts[0].remove();
+            // 后端清除: 清空 history 和 photo_cache, 防止重连时重新推送
+            fetch("/api/clear", { method: "POST" })
+                .then(function(r) { return r.json(); })
+                .then(function(d) { console.log("[CLEAR] 后端已清空", d.cleared, "条"); })
+                .catch(function(e) { console.warn("[CLEAR] 后端清除失败", e); });
+        }
+
+        // 构建照片 HTML (无内联 onclick, 用事件委托)
+        function buildPhotoHtml(photoB64) {
+            return '<img class="popup-photo" data-src="' + photoB64 + '" alt="事故照片">';
+        }
+
+        // 添加事故点
+        function addAccident(data) {
+            // 双保险: 如果此条报警的 server_time 早于清除时间戳, 则忽略(防止 WS 重连推送旧历史)
+            // 留 5 秒宽容期, 避免客户端与服务端时钟微小偏差导致新报警被误过滤
+            if (clearedAt > 0) {
+                try {
+                    var msgTime = new Date(String(data.server_time).replace(' ', 'T')).getTime();
+                    if (!isNaN(msgTime) && msgTime < clearedAt - 5000) {
+                        console.log("[SKIP] 忽略清除前的旧推送:", data.server_time);
+                        return;
+                    }
+                } catch(e) {}
+            }
+            var baseLat = data.lat || 39.9042;
+            var baseLng = data.lng || 116.4074;
+            var lat = baseLat + (Math.random() - 0.5) * 0.006;
+            var lng = baseLng + (Math.random() - 0.5) * 0.006;
+            var level = data.level || "WARNING";
+            var cls = data.class || "unknown";
+            var conf = data.confidence || 0;
+            var time = data.server_time || new Date().toLocaleString();
+            var device = data.device || "unknown";
+            var matchId = data.match_id || "";
+            var hasPhoto = data.photo && data.photo.length > 0;
+
+            var title = level === "CRITICAL" ? "一级报警 - 严重事故" : "二级记录 - 一般事故";
+            var photoHtml = "";
+            if (hasPhoto) {
+                photoHtml = buildPhotoHtml(data.photo);
+            } else if (level === "CRITICAL") {
+                photoHtml = '<div style="color:#999; font-size:12px; margin-top:6px;" class="photo-loading-slot">📷 抓拍中...<span class="photo-loading"></span></div>';
+            }
+
+            var popupContent =
+                '<div style="min-width:220px;">' +
+                '<b style="font-size:14px;">' + title + '</b><br>' +
+                '<div style="margin:6px 0; font-size:13px; color:#333;">' +
+                '📍 类型: ' + cls + '<br>' +
+                '🎯 置信度: ' + (conf * 100).toFixed(1) + '%<br>' +
+                '🎛 设备: ' + device + '<br>' +
+                '🕒 时间: ' + time +
+                '</div>' +
+                photoHtml +
+                '<div style="margin-top:6px; padding-top:6px; border-top:1px solid #eee; font-size:12px;">' +
+                (level === "CRITICAL"
+                    ? '<span style="color:red;">⚠️ 建议立即调度警力</span>'
+                    : '<span style="color:#ffaa00;">建议记录并关注</span>') +
+                '</div>' +
+                '</div>';
+
+            var marker = L.marker([lat, lng], { icon: makeIcon(level) })
+                .addTo(map)
+                .bindPopup(popupContent, { maxWidth: 320, autoClose: true, closeOnClick: true });
+
+            marker.on('click', function() {
+                marker.openPopup();
+            });
+
+            markers.push(marker);
+            if (matchId) markerMap[matchId] = marker;
+
+            var isHist = !!data.is_historical;
+            if (level === "CRITICAL" && !isHist) {
+                // 只有实时新报警才飞行动画, 历史回放不飞行
+                map.flyTo([lat, lng], 15, { duration: 1 });
+                marker.openPopup();
+            }
+
+            addAlertListItem(marker, title, cls, conf, time, level, lat, lng);
+            updateStats();
+            if (!isHist) {
+                // 只有实时新报警才弹 Toast, 历史回放静默显示
+                showToast(title, cls, conf, time, level, data.photo || null);
+            }
+        }
+
+        // 报警列表: 添加一条记录, 点击可定位并弹窗
+        function addAlertListItem(marker, title, cls, conf, time, level, lat, lng) {
+            var list = document.getElementById("alertList");
+            if (!list) return;
+            var item = document.createElement("div");
+            item.className = "alert-item " + (level === "CRITICAL" ? "critical" : "warning");
+            item.innerHTML =
+                '<div class="ai-level">' + (level === "CRITICAL" ? "🔴 一级" : "🟡 二级") + '</div>' +
+                '<div class="ai-info">' +
+                    '<div class="ai-title">' + cls + ' (' + (conf * 100).toFixed(0) + '%)</div>' +
+                    '<div class="ai-time">' + time + '</div>' +
+                '</div>';
+            item.onclick = function() {
+                map.setView([lat, lng], 16, { animate: true });
+                marker.openPopup();
+            };
+            item.style.cursor = "pointer";
+            list.insertBefore(item, list.firstChild);
+            while (list.children.length > 50) {
+                list.removeChild(list.lastChild);
+            }
+        }
+
+        // 更新 marker 的照片 (当照片后于警报到达时)
+        function updateMarkerPhoto(matchId, photoBase64) {
+            var marker = markerMap[matchId];
+            if (!marker) {
+                fetch("/api/photo/" + matchId).then(function(r) { return r.json(); }).then(function(d) {
+                    if (d.photo) {
+                        for (var i = markers.length - 1; i >= 0; i--) {
+                            var existing = markers[i].getPopup();
+                            if (existing) {
+                                var content = existing.getContent();
+                                if (content && content.indexOf("photo-loading-slot") !== -1) {
+                                    var newContent = content.replace(
+                                        /<div[^>]*class="photo-loading-slot"[^>]*>.*?<\/div>/s,
+                                        buildPhotoHtml(d.photo)
+                                    );
+                                    existing.setContent(newContent);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }).catch(function(){});
+                return;
+            }
+
+            var popup = marker.getPopup();
+            if (popup) {
+                var content = popup.getContent();
+                var newContent = content.replace(
+                    /<div[^>]*class="photo-loading-slot"[^>]*>.*?<\/div>/s,
+                    buildPhotoHtml(photoBase64)
+                );
+                popup.setContent(newContent);
+                if (map.hasLayer(popup)) {
+                    marker.openPopup();
+                }
+            }
+        }
+
+        // 统计更新
+        function updateStats() {
+            fetch("/api/stats").then(r => r.json()).then(d => {
+                document.getElementById("statTotal").textContent = d.total;
+                document.getElementById("statCritical").textContent = d.critical;
+                document.getElementById("statWarning").textContent = d.warning;
+            }).catch(function(){});
+        }
+
+        // Toast 通知
+        function showToast(title, cls, conf, time, level, photoB64) {
+            var toast = document.createElement("div");
+            toast.className = "toast " + (level === "WARNING" ? "warning" : "");
+            var thumbHtml = "";
+            if (photoB64 && photoB64.length > 0) {
+                thumbHtml = '<img class="t-thumb" data-src="' + photoB64 + '" alt="事故缩略图">';
+            } else if (level === "CRITICAL") {
+                thumbHtml = '<div style="font-size:11px; color:#999; margin-top:4px;">📷 照片生成中...</div>';
+            }
+            toast.innerHTML =
+                '<div class="t-title">' + title + '</div>' +
+                '<div class="t-body">类型: ' + cls + ' | 置信度: ' +
+                (conf * 100).toFixed(1) + '%<br>' + time + '</div>' +
+                thumbHtml;
+            document.body.appendChild(toast);
+            setTimeout(function() {
+                toast.style.transition = "all 0.4s";
+                toast.style.opacity = "0";
+                toast.style.transform = "translateX(400px)";
+                setTimeout(function() { toast.remove(); }, 400);
+            }, 5000);
+        }
+
+        // ===================== 事件委托: 点击照片打开查看器 =====================
+        document.addEventListener("click", function(e) {
+            // 弹窗里的照片
+            var photo = e.target.closest('.popup-photo');
+            if (photo && photo.dataset.src) {
+                e.preventDefault();
+                e.stopPropagation();
+                openPhotoViewer(photo.dataset.src);
+                return;
+            }
+            // Toast 里的缩略图
+            var thumb = e.target.closest('.t-thumb');
+            if (thumb && thumb.dataset.src) {
+                e.preventDefault();
+                e.stopPropagation();
+                openPhotoViewer(thumb.dataset.src);
+                return;
+            }
+        }, true);
+
+        // ===================== 图片查看器 (Lightbox) =====================
+        var pvState = { scale: 1, rotate: 0, x: 0, y: 0, dragging: false, lastX: 0, lastY: 0 };
+
+        function pvApplyTransform() {
+            var img = document.getElementById("pvImage");
+            img.style.transform =
+                "translate(" + pvState.x + "px," + pvState.y + "px) " +
+                "scale(" + pvState.scale + ") rotate(" + pvState.rotate + "deg)";
+            var label = document.getElementById("pvZoomLabel");
+            if (label) label.textContent = Math.round(pvState.scale * 100) + "%";
+        }
+
+        function openPhotoViewer(src) {
+            var viewer = document.getElementById("photoViewer");
+            var img = document.getElementById("pvImage");
+            img.src = "data:image/jpeg;base64," + src;
+            pvState = { scale: 1, rotate: 0, x: 0, y: 0, dragging: false, lastX: 0, lastY: 0 };
+            pvApplyTransform();
+            viewer.classList.add("active");
+            document.body.style.overflow = "hidden";
+        }
+
+        function closePhotoViewer() {
+            var viewer = document.getElementById("photoViewer");
+            viewer.classList.remove("active");
+            document.body.style.overflow = "";
+        }
+
+        function pvZoom(delta) {
+            var next = pvState.scale + delta;
+            if (next < 0.2) next = 0.2;
+            if (next > 5) next = 5;
+            pvState.scale = next;
+            pvApplyTransform();
+        }
+
+        function pvRotate(deg) {
+            pvState.rotate = (pvState.rotate + deg) % 360;
+            pvApplyTransform();
+        }
+
+        function pvReset() {
+            pvState.scale = 1;
+            pvState.rotate = 0;
+            pvState.x = 0;
+            pvState.y = 0;
+            pvApplyTransform();
+        }
+
+        function pvOpenNew() {
+            var img = document.getElementById("pvImage");
+            if (img.src) window.open(img.src);
+        }
+
+        function pvStartDrag(e) {
+            e.preventDefault();
+            pvState.dragging = true;
+            pvState.lastX = e.clientX;
+            pvState.lastY = e.clientY;
+            var img = document.getElementById("pvImage");
+            img.classList.add("dragging");
+            document.addEventListener("mousemove", pvOnDrag);
+            document.addEventListener("mouseup", pvEndDrag);
+        }
+
+        function pvOnDrag(e) {
+            if (!pvState.dragging) return;
+            pvState.x += e.clientX - pvState.lastX;
+            pvState.y += e.clientY - pvState.lastY;
+            pvState.lastX = e.clientX;
+            pvState.lastY = e.clientY;
+            pvApplyTransform();
+        }
+
+        function pvEndDrag() {
+            pvState.dragging = false;
+            var img = document.getElementById("pvImage");
+            img.classList.remove("dragging");
+            document.removeEventListener("mousemove", pvOnDrag);
+            document.removeEventListener("mouseup", pvEndDrag);
+        }
+
+        // 点击背景关闭
+        document.getElementById("photoViewer").addEventListener("click", function(e) {
+            if (e.target === this) closePhotoViewer();
+        });
+
+        // 滚轮缩放
+        document.getElementById("photoViewer").addEventListener("wheel", function(e) {
+            if (!this.classList.contains("active")) return;
+            e.preventDefault();
+            pvZoom(e.deltaY < 0 ? 0.15 : -0.15);
+        }, { passive: false });
+
+        // 键盘快捷键
+        document.addEventListener("keydown", function(e) {
+            var viewer = document.getElementById("photoViewer");
+            if (!viewer.classList.contains("active")) return;
+            if (e.key === "Escape") closePhotoViewer();
+            else if (e.key === "+" || e.key === "=") pvZoom(0.2);
+            else if (e.key === "-" || e.key === "_") pvZoom(-0.2);
+            else if (e.key === "0") pvReset();
+        });
+
+        // ===================== 历史记录模态框 =====================
+        var historyState = { page: 1, per_page: 15 };
+
+        function openHistoryModal() {
+            document.getElementById("historyModal").classList.add("active");
+            loadOverview();
+            loadHistory(1);
+        }
+        function closeHistoryModal() {
+            document.getElementById("historyModal").classList.remove("active");
+        }
+        // 点击背景关闭
+        document.getElementById("historyModal").addEventListener("click", function(e) {
+            if (e.target === this) closeHistoryModal();
+        });
+
+        function loadOverview() {
+            fetch("/api/db/overview").then(function(r){return r.json();}).then(function(d) {
+                document.getElementById("ovTotal").textContent = d.total_accidents || 0;
+                document.getElementById("ovCritical").textContent = d.critical || 0;
+                document.getElementById("ovWarning").textContent = d.warning || 0;
+                document.getElementById("ovPhotos").textContent = d.total_photos || 0;
+                document.getElementById("ovDevices").textContent = d.device_count || 0;
+            }).catch(function(){});
+        }
+
+        function loadHistory(page) {
+            historyState.page = page || 1;
+            var level = document.getElementById("filterLevel").value;
+            var device = document.getElementById("filterDevice").value;
+            var start = document.getElementById("filterStart").value;
+            var end = document.getElementById("filterEnd").value;
+            var params = "page=" + historyState.page + "&per_page=" + historyState.per_page;
+            if (level) params += "&level=" + level;
+            if (device) params += "&device=" + device;
+            if (start) params += "&start=" + start + " 00:00:00";
+            if (end) params += "&end=" + end + " 23:59:59";
+
+            var tbody = document.getElementById("historyTableBody");
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#999;padding:20px;">加载中...</td></tr>';
+
+            fetch("/api/db/history?" + params).then(function(r){return r.json();}).then(function(d) {
+                if (!d.records || d.records.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#999;padding:20px;">暂无记录</td></tr>';
+                } else {
+                    tbody.innerHTML = d.records.map(function(r) {
+                        var badge = r.level === "CRITICAL"
+                            ? '<span class="badge critical">一级</span>'
+                            : '<span class="badge warning">二级</span>';
+                        var coord = (r.lat && r.lng)
+                            ? r.lat.toFixed(4) + ", " + r.lng.toFixed(4)
+                            : "-";
+                        var photoBtn = (r.has_photo || r.match_id)
+                            ? '<button class="btn-photo" onclick="viewHistoryPhoto(' + r.id + ',\'' + (r.match_id||'') + '\')">查看</button>'
+                            : '<button class="btn-photo" disabled>无</button>';
+                        return '<tr>' +
+                            '<td>' + r.id + '</td>' +
+                            '<td>' + r.server_time + '</td>' +
+                            '<td>' + badge + '</td>' +
+                            '<td>' + (r.class || '-') + '</td>' +
+                            '<td>' + (r.confidence * 100).toFixed(1) + '%</td>' +
+                            '<td>' + (r.device_id || '-') + '</td>' +
+                            '<td style="font-size:11px;">' + coord + '</td>' +
+                            '<td>' + photoBtn + '</td>' +
+                            '</tr>';
+                    }).join('');
+                }
+                // 分页
+                renderPagination(d);
+                document.getElementById("historyInfo").textContent =
+                    "共 " + d.total + " 条, 第 " + d.page + "/" + d.total_pages + " 页";
+            }).catch(function(e) {
+                tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#f44;padding:20px;">加载失败: ' + e + '</td></tr>';
+            });
+        }
+
+        function renderPagination(d) {
+            var el = document.getElementById("historyPagination");
+            var html = '';
+            html += '<button onclick="loadHistory(' + (d.page - 1) + ')" ' + (d.page <= 1 ? 'disabled' : '') + '>上一页</button>';
+            // 显示页码 (最多 5 个)
+            var start = Math.max(1, d.page - 2);
+            var end = Math.min(d.total_pages, start + 4);
+            for (var i = start; i <= end; i++) {
+                html += '<button onclick="loadHistory(' + i + ')" class="' + (i === d.page ? 'active' : '') + '">' + i + '</button>';
+            }
+            html += '<button onclick="loadHistory(' + (d.page + 1) + ')" ' + (d.page >= d.total_pages ? 'disabled' : '') + '>下一页</button>';
+            el.innerHTML = html;
+        }
+
+        function resetFilters() {
+            document.getElementById("filterLevel").value = "";
+            document.getElementById("filterDevice").value = "";
+            document.getElementById("filterStart").value = "";
+            document.getElementById("filterEnd").value = "";
+            loadHistory(1);
+        }
+
+        function viewHistoryPhoto(accidentId, matchId) {
+            // 1) 先用 accident_id 查
+            fetch("/api/db/photo/" + accidentId).then(function(r){return r.json();}).then(function(d) {
+                if (d.ok && d.photo) {
+                    openPhotoViewer(d.photo);
+                    return;
+                }
+                // 2) 兜底: 用 match_id 查
+                if (matchId) {
+                    fetch("/api/db/photo_by_match/" + matchId).then(function(r2){return r2.json();}).then(function(d2) {
+                        if (d2.ok && d2.photo) {
+                            openPhotoViewer(d2.photo);
+                        } else {
+                            alert("该记录无照片数据 (accident_id=" + accidentId + ", match_id=" + matchId + ")");
+                        }
+                    }).catch(function(e){ alert("获取照片失败: " + e); });
+                } else {
+                    alert("该记录无照片数据");
+                }
+            }).catch(function(e){
+                if (matchId) {
+                    fetch("/api/db/photo_by_match/" + matchId).then(function(r2){return r2.json();}).then(function(d2) {
+                        if (d2.ok && d2.photo) openPhotoViewer(d2.photo);
+                        else alert("该记录无照片数据");
+                    });
+                } else {
+                    alert("获取照片失败: " + e);
+                }
+            });
+        }
+
+        // ===================== 设备在线状态轮询 =====================
+        var statusTimer = null;
+
+        function updateDeviceStatus() {
+            fetch("/api/status")
+                .then(function(r) { return r.json(); })
+                .then(function(d) {
+                    var dot = document.getElementById("devDot");
+                    var txt = document.getElementById("devStatus");
+                    if (!dot || !txt) return;
+                    if (d.device_online && d.mqtt_connected) {
+                        dot.className = "status-dot dot-green";
+                        var idle = d.device_idle_sec || 0;
+                        txt.textContent = "设备在线 (" + idle + "s前)";
+                    } else if (d.mqtt_connected && !d.device_online) {
+                        dot.className = "status-dot dot-red";
+                        var idle = d.device_idle_sec;
+                        if (idle > 0 && idle < 999) {
+                            txt.textContent = "设备离线 (" + idle + "s无数据)";
+                        } else if (d.device_last_seen) {
+                            txt.textContent = "设备离线";
+                        } else {
+                            txt.textContent = "等待设备上线";
+                        }
+                    } else {
+                        dot.className = "status-dot dot-red";
+                        txt.textContent = "MQTT未连接";
+                    }
+                })
+                .catch(function() {
+                    var dot = document.getElementById("devDot");
+                    var txt = document.getElementById("devStatus");
+                    if (dot) dot.className = "status-dot dot-red";
+                    if (txt) txt.textContent = "状态未知";
+                });
+        }
+
+        // 每 5 秒轮询一次设备状态
+        if (statusTimer) clearInterval(statusTimer);
+        statusTimer = setInterval(updateDeviceStatus, 5000);
+        // 页面加载立即查询一次
+        updateDeviceStatus();
+
+        // 页面加载时拉取统计
+        updateStats();
+    </script>
+</body>
+</html>
